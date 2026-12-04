@@ -388,6 +388,22 @@ final class LensModel: ObservableObject {
 
 final class LensWindow: NSPanel {
     private static var open: [LensWindow] = []
+    // The app you were in keeps the keyboard, so Esc is watched for here while a result is on screen.
+    private static var escMonitors: [Any] = []
+    private static func watchEsc() {
+        guard escMonitors.isEmpty else { return }
+        let close = { DispatchQueue.main.async { open.last?.dismiss() } }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { if $0.keyCode == 53 { close() } }) { escMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { e in
+            if e.keyCode == 53, !open.isEmpty { close(); return nil }
+            return e
+        }) { escMonitors.append(l) }
+    }
+    private static func unwatchEsc() {
+        guard open.isEmpty else { return }
+        escMonitors.forEach(NSEvent.removeMonitor)
+        escMonitors = []
+    }
     private static let margin: CGFloat = 14, bar: CGFloat = 40, gap: CGFloat = 8, minWidth: CGFloat = 330
     let model: LensModel
 
@@ -401,13 +417,16 @@ final class LensWindow: NSPanel {
         // The bar goes under the picture, or over it when there is no room underneath.
         let below = area.minY - gap - bar - margin >= visible.minY
         let width = max(area.width, minWidth) + margin * 2
-        let frame = CGRect(x: area.midX - width / 2, y: below ? area.minY - gap - bar - margin : area.minY - margin,
+        var frame = CGRect(x: area.midX - width / 2, y: below ? area.minY - gap - bar - margin : area.minY - margin,
                            width: width, height: area.height + gap + bar + margin * 2)
 
+        if visible != .infinite { frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width) }
         let w = LensWindow(model: model, frame: frame, barBelow: below)
         model.close = { [weak w] in w?.dismiss() }
         open.append(w)
-        w.makeKeyAndOrderFront(nil)
+        watchEsc()
+        w.orderFrontRegardless()
+        w.makeKey()
 
         Task {
             do {
@@ -418,6 +437,7 @@ final class LensWindow: NSPanel {
                     model.working = false
                 }
             } catch {
+                ordLog("lens: failed \(error)")
                 model.status = error.localizedDescription
                 model.working = false
             }
@@ -467,6 +487,7 @@ final class LensWindow: NSPanel {
         }, completionHandler: { [weak self] in
             self?.orderOut(nil)
             Self.open.removeAll { $0 === self }
+            Self.unwatchEsc()
         })
     }
 }

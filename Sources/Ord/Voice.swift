@@ -17,6 +17,7 @@ final class VoiceLookup {
     private(set) var listening = false
     private var stopping = false
     private let hud = Hud()
+    private var escMonitors: [Any] = []
 
     func toggle() { listening ? stop() : start() }
 
@@ -67,6 +68,7 @@ final class VoiceLookup {
         }
         NSSound(named: "Tink")?.play()
         hud.listen()
+        watchEsc()
         maxTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in self?.stop() }
         // Nothing said within 6 s: give up quietly.
         silenceTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in self?.stop() }
@@ -124,7 +126,28 @@ final class VoiceLookup {
         lookup(text, at: .center)
     }
 
+    // Esc: stop listening and close the pop-up without looking anything up.
+    private func cancel() {
+        guard listening else { return }
+        ordLog("voice: cancelled")
+        silenceTimer?.invalidate(); maxTimer?.invalidate()
+        cleanUp()
+        hud.hide()
+    }
+
+    // The app you were in keeps the keyboard, so Esc is watched for here while the pop-up is on screen.
+    private func watchEsc() {
+        guard escMonitors.isEmpty else { return }
+        let esc = { [weak self] in DispatchQueue.main.async { self?.cancel() } }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { if $0.keyCode == 53 { esc() } }) { escMonitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in
+            if e.keyCode == 53, self?.listening == true { esc(); return nil }
+            return e
+        }) { escMonitors.append(l) }
+    }
+
     private func cleanUp() {
+        escMonitors.forEach(NSEvent.removeMonitor); escMonitors = []
         engine.stop(); engine.inputNode.removeTap(onBus: 0)
         tasks.values.forEach { $0.cancel() }
         tasks = [:]; requests = [:]

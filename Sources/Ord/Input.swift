@@ -165,7 +165,9 @@ enum ScreenShot {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             func overlap(_ d: SCDisplay) -> CGFloat { let i = d.frame.intersection(rect); return i.isNull ? 0 : i.width * i.height }
-            guard let display = content.displays.max(by: { overlap($0) < overlap($1) }), overlap(display) > 0 else { return nil }
+            guard let display = content.displays.max(by: { overlap($0) < overlap($1) }), overlap(display) > 0 else {
+                ordLog("screenshot: no display under \(rect) (displays: \(content.displays.map { $0.frame }))"); return nil
+            }
             let scale = NSScreen.screens.first {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) == display.displayID
             }?.backingScaleFactor ?? 2
