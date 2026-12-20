@@ -360,11 +360,32 @@ struct ServiceRows: View {
     private var rows: [(Service, ServiceResult?)] {
         Service.enabled.compactMap { service in
             guard service != .ai else { return nil }
-            // Dictionaries describe words of the language being learned only.
-            if service.isDictionary && s.source != Language.learning { return nil }
+            if service == .english {
+                // English words only, whichever side English is on. When English is the language being learned,
+                // Wiktionary already gives these meanings.
+                if s.source?.code != "en" || (Language.learning.code == "en" && Service.wiktionary.isOn) { return nil }
+            } else if service.isDictionary && s.source != Language.learning {
+                // The other dictionaries describe words of the language being learned only.
+                return nil
+            }
+            if service == .bing && Service.google.isOn {
+                // Bing only adds something when it says something else than Google. Wait for Google first,
+                // so Bing's row doesn't appear and then vanish; if Google fails, Bing shows as usual.
+                if s.loading.contains(.google) { return nil }
+                if case .text(let g, _)? = s.results[.google], case .text(let b, _)? = s.results[.bing],
+                   Self.same(g, b) { return nil }
+            }
             if let r = s.results[service] { return (service, r) }
             return s.loading.contains(service) ? (service, nil) : nil  // still on its way
         }
+    }
+
+    // Capitals and trailing punctuation don't count: "Cheap." and "cheap" are the same answer.
+    static func same(_ a: String, _ b: String) -> Bool {
+        func key(_ s: String) -> String {
+            s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        }
+        return key(a) == key(b)
     }
 
     var body: some View {

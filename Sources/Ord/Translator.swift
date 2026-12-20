@@ -58,6 +58,7 @@ final class Session: ObservableObject {
         var services = Service.enabled
         let singleWord = !text.contains(where: \.isWhitespace) && text.count <= 40
         if !singleWord { services.removeAll(where: \.isDictionary) }
+        if Language.learning.code != "en" && Language.native.code != "en" { services.removeAll { $0 == .english } }
 
         // The AI's answer was saved before: show it at once; the quick services still run.
         let pair = Self.pair
@@ -128,6 +129,8 @@ final class Session: ObservableObject {
             if let senses = try? await Wiktionary.lookup(text), query == text { results[service] = .senses(senses) }
         case .dictionary:
             if let def = try? AppleDictionary.lookup(text) { results[service] = .text(def) }
+        case .english:
+            if let senses = try? await EnglishDictionary.lookup(text), query == text { results[service] = .senses(senses) }
         }
     }
 

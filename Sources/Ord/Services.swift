@@ -4,7 +4,7 @@ import CoreServices
 // Everything Ord can ask. The AI gives the main explanation; the others are shown as short rows under it.
 enum Service: String, CaseIterable, Identifiable {
     case ai = "gemini"  // the AI chosen in Settings; the old name keeps the setting
-    case google, bing, deepl, wiktionary, dictionary
+    case google, bing, deepl, wiktionary, dictionary, english
 
     var id: String { rawValue }
 
@@ -16,6 +16,7 @@ enum Service: String, CaseIterable, Identifiable {
         case .deepl: return "DeepL"
         case .wiktionary: return "Wiktionary"
         case .dictionary: return "Dictionary"
+        case .english: return "English"
         }
     }
 
@@ -27,13 +28,14 @@ enum Service: String, CaseIterable, Identifiable {
         case .deepl: return "Needs a free DeepL API key"
         case .wiktionary: return "Meanings of single words"
         case .dictionary: return "The macOS Dictionary app, for single words"
+        case .english: return "English meanings of English words"
         }
     }
 
     var prefKey: String { "service.\(rawValue)" }
     var defaultOn: Bool { self != .deepl && self != .dictionary }
     var isOn: Bool { UserDefaults.standard.object(forKey: prefKey) as? Bool ?? defaultOn }
-    var isDictionary: Bool { self == .wiktionary || self == .dictionary }
+    var isDictionary: Bool { self == .wiktionary || self == .dictionary || self == .english }
 
     static var enabled: [Service] { allCases.filter(\.isOn) }
 }
@@ -272,11 +274,11 @@ enum DeepL {
     }
 }
 
-// MARK: - Dictionaries (single words in the language being learned)
+// MARK: - Dictionaries (single words)
 
 enum Wiktionary {
-    static func lookup(_ word: String) async throws -> [Sense] {
-        let code = wiktCode(Language.learning)
+    static func lookup(_ word: String, in language: Language = .learning) async throws -> [Sense] {
+        let code = wiktCode(language)
         for w in Set([word, word.lowercased()]).sorted(by: >) {
             guard let path = w.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { continue }
             var req = URLRequest(url: URL(string: "https://en.wiktionary.org/api/rest_v1/page/definition/\(path)")!)
@@ -286,13 +288,13 @@ enum Wiktionary {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let entries = json[code] as? [[String: Any]] else { continue }
-            let senses = entries.prefix(3).compactMap { e -> Sense? in
+            let senses = entries.compactMap { e -> Sense? in
                 let defs = (e["definitions"] as? [[String: Any]] ?? [])
                     .compactMap { ($0["definition"] as? String).map(clean) }
                     .filter { !$0.isEmpty }
                     .prefix(3)
                 return defs.isEmpty ? nil : Sense(partOfSpeech: (e["partOfSpeech"] as? String ?? "").lowercased(), definitions: Array(defs))
-            }
+            }.prefix(3).map { $0 }
             if !senses.isEmpty { return senses }
         }
         throw ServiceError(message: "No entry")
@@ -304,7 +306,7 @@ enum Wiktionary {
         for (e, c) in ["&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&nbsp;": " "] {
             s = s.replacingOccurrences(of: e, with: c)
         }
-        return s.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) ?? ""
+        return s.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
     }
 
     private static func wiktCode(_ l: Language) -> String {
@@ -314,6 +316,50 @@ enum Wiktionary {
         case "zh-CN", "zh-TW": return "zh"
         default: return l.code
         }
+    }
+}
+
+// English meanings of English words, whichever of the two languages English is. Free Dictionary API
+// (dictionaryapi.dev, built on Wiktionary, no key), with English Wiktionary when it has no entry.
+enum EnglishDictionary {
+    static var english: Language { Language.find("en")! }
+
+    static func lookup(_ word: String) async throws -> [Sense] {
+        if let senses = try? await freeDictionary(word), !senses.isEmpty { return senses }
+        return try await Wiktionary.lookup(word, in: english)
+    }
+
+    private static func freeDictionary(_ word: String) async throws -> [Sense] {
+        guard let path = word.lowercased().addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let url = URL(string: "https://api.dictionaryapi.dev/api/v2/entries/en/\(path)") else { return [] }
+        var req = URLRequest(url: url)
+        req.setValue("Ord/0.1 (macOS dictionary app)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 6
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
+        // The same word type can come in several entries ("run" has two verbs): merge them, in order.
+        let w = word.lowercased()
+        var senses: [Sense] = []
+        for entry in entries {
+            for meaning in entry["meanings"] as? [[String: Any]] ?? [] {
+                let pos = (meaning["partOfSpeech"] as? String ?? "").lowercased()
+                let defs = (meaning["definitions"] as? [[String: Any]] ?? [])
+                    .compactMap { ($0["definition"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    // Leave out empty ones and those that only point back at the word ("To run.").
+                    .filter { d in
+                        let bare = d.lowercased().trimmingCharacters(in: .punctuationCharacters)
+                        return !d.isEmpty && bare != w && bare != "to \(w)"
+                    }
+                guard !defs.isEmpty else { continue }
+                if let i = senses.firstIndex(where: { $0.partOfSpeech == pos }) { senses[i].definitions += defs }
+                else { senses.append(Sense(partOfSpeech: pos, definitions: defs)) }
+            }
+        }
+        // Entries come in etymology order, which can put an old sense first ("cheap": trade, market).
+        // The word type with the most meanings is usually the everyday one.
+        senses = senses.enumerated().sorted { ($0.element.definitions.count, -$0.offset) > ($1.element.definitions.count, -$1.offset) }.map(\.element)
+        return senses.prefix(3).map { Sense(partOfSpeech: $0.partOfSpeech, definitions: Array($0.definitions.prefix(3))) }
     }
 }
 
