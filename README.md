@@ -7,8 +7,9 @@ A small, quiet dictionary for macOS, made for people learning a language. Choose
 Type, select, point at or say a word, and Ord shows what it means: the translation, a second meaning, how the word is built, its base form and a memory trick. Sentences you write in the language you're learning are checked and corrected.
 
 - **Gemini**, **ChatGPT** or **Claude**, whichever you choose, writes the explanation in your own language and decides by itself which way to translate.
-- **Google**, **Bing** and **DeepL** (with your own free key) give short second opinions underneath.
+- **Google**, **Bing** and **DeepL** (with your own free key) give short second opinions underneath. When Bing says the same as Google, only Google's is shown.
 - **Wiktionary** and the macOS **Dictionary** add meanings for single words.
+- An **English** dictionary gives English meanings of single English words, whichever of your two languages English is.
 - Every service can be turned on or off in Settings.
 - Words and short sentences are **read aloud** with Google's natural voices.
 
@@ -65,7 +66,7 @@ SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh --install
 |---|---|
 | `AI.swift` | Gemini, ChatGPT and Claude: models, keys and streamed answers |
 | `Translator.swift` | The lookup session and history |
-| `Services.swift` | Google, Bing, DeepL, Wiktionary and the macOS Dictionary |
+| `Services.swift` | Google, Bing, DeepL, Wiktionary, the English dictionary and the macOS Dictionary |
 | `ScreenSelect.swift` | The screen-area picker for ⌥S and ⌥⇧S |
 | `ImageTranslate.swift` | ⌥⇧S: reads, translates and redraws the text of a screenshot, and the window that shows it |
 | `Languages.swift` | The supported languages and how each service names them |
@@ -85,7 +86,8 @@ Ord has no server and collects nothing. Your API keys, settings and history stay
 
 - **Gemini**, **ChatGPT**, **Claude** and **DeepL** through their official APIs, with your own keys.
 - **Google Translate**, **Bing Translator** and Google's read-aloud voices through the free endpoints their websites use. These are not official APIs, so they can stop working or be rate-limited at any time. Each can be turned off in Settings.
-- **Wiktionary** definitions are © Wiktionary contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- The **English** dictionary through the free [Free Dictionary API](https://dictionaryapi.dev), with English Wiktionary when it has no entry.
+- **Wiktionary** definitions, including the English dictionary's, are © Wiktionary contributors, under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 ## License
 
