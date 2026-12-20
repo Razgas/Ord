@@ -7,6 +7,9 @@ final class Speaker {
     private var player: AVAudioPlayer?
     private let synth = AVSpeechSynthesizer()
     private var task: Task<Void, Never>?
+    // False while the Ord panel is closed, so nothing starts talking after you close it
+    // (auto-speak waits for the translation, which can finish after the panel is gone).
+    var allowed = true
 
     // Only words, phrases and single sentences are read aloud, never paragraphs.
     static func shortEnough(_ text: String) -> Bool {
@@ -17,6 +20,7 @@ final class Speaker {
 
     func speak(_ raw: String, _ lang: Language) {
         stop()
+        guard allowed else { return }
         let text = String(Markdown.plain(raw).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(190))
         guard !text.isEmpty else { return }
         task = Task { @MainActor in
@@ -28,11 +32,11 @@ final class Speaker {
             req.timeoutInterval = 8
             do {
                 let (data, _) = try await URLSession.shared.data(for: req)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, allowed else { return }
                 player = try AVAudioPlayer(data: data)
                 player?.play()
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, allowed else { return }
                 let u = AVSpeechUtterance(string: text)
                 u.voice = AVSpeechSynthesisVoice(language: lang.locale)
                 synth.speak(u)

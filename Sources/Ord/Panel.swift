@@ -90,6 +90,7 @@ final class TranslatorPanel: NSPanel {
             anchor = NSPoint(x: x, y: y)
         }
         fit(height: frame.height)
+        Speaker.shared.allowed = true
         if !isVisible {
             alphaValue = 0
             makeKeyAndOrderFront(nil)
@@ -109,6 +110,7 @@ final class TranslatorPanel: NSPanel {
 
     func hide() {
         guard isVisible else { return }
+        Speaker.shared.allowed = false
         Speaker.shared.stop()
         NSAnimationContext.runAnimationGroup({ c in
             c.duration = 0.12
