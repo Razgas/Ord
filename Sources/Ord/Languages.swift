@@ -88,8 +88,8 @@ struct Language: Hashable, Identifiable {
         }
     }
 
-    static var learning: Language { find(UserDefaults.standard.string(forKey: Pref.learning)) ?? find("da")! }
-    static var native: Language { find(UserDefaults.standard.string(forKey: Pref.native)) ?? find("en")! }
+    static var learning: Language { find(Pref.d.string(forKey: Pref.learning)) ?? find("da")! }
+    static var native: Language { find(Pref.d.string(forKey: Pref.native)) ?? find("en")! }
 
     // Which of the two languages is this text in? No bias towards either.
     static func guess(_ text: String) -> Language {

@@ -34,7 +34,7 @@ enum Service: String, CaseIterable, Identifiable {
 
     var prefKey: String { "service.\(rawValue)" }
     var defaultOn: Bool { self != .deepl && self != .dictionary }
-    var isOn: Bool { UserDefaults.standard.object(forKey: prefKey) as? Bool ?? defaultOn }
+    var isOn: Bool { Pref.d.object(forKey: prefKey) as? Bool ?? defaultOn }
     var isDictionary: Bool { self == .wiktionary || self == .dictionary || self == .english }
 
     static var enabled: [Service] { allCases.filter(\.isOn) }
@@ -238,7 +238,7 @@ enum DeepL {
     static let keyPref = "deeplKey"
 
     static func call(_ text: String, to target: Language, from: Language?) async throws -> Call {
-        let key = (UserDefaults.standard.string(forKey: keyPref) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = (Pref.d.string(forKey: keyPref) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { throw ServiceError(message: "Add a DeepL API key in Settings") }
         let host = key.hasSuffix(":fx") ? "api-free.deepl.com" : "api.deepl.com"
         var req = URLRequest(url: URL(string: "https://\(host)/v2/translate")!)

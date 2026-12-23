@@ -4,10 +4,11 @@ import ServiceManagement
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let panel = TranslatorPanel()
-    private var statusItem: NSStatusItem!
+    private var statusItem: NSStatusItem?
+    private var link: LinkHost?
 
     func applicationWillFinishLaunching(_ n: Notification) {
-        // ord://translate?text=…, ord://voice, ord://screenshot, ord://image, ord://selection (for scripts and Shortcuts)
+        // ord://translate?text=…, ord://voice, ord://screenshot, ord://image, ord://selection, ord://settings (for scripts and Shortcuts)
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURL(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
     }
@@ -16,19 +17,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Pref.register()
         installMainMenu()
 
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "character.book.closed", accessibilityDescription: "Ord")
-        statusItem.button?.target = self
-        statusItem.button?.action = #selector(statusClicked)
-        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        updateIcon()
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateIcon() }
+        }
 
         Input.shared.start()
+        link = LinkHost { [weak self] in self?.updateIcon(); Input.shared.apply() }
 
         if !UserDefaults.standard.bool(forKey: "launchedBefore") {
             UserDefaults.standard.set(true, forKey: "launchedBefore")
             try? SMAppService.mainApp.register()
             if Provider.current.key.isEmpty { SettingsWindow.shared.show() }
         }
+    }
+
+    // Opening Ord again (Spotlight, Finder) shows its settings, with or without the icon.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        SettingsWindow.shared.show()
+        return false
+    }
+
+    private func updateIcon() {
+        let on = UserDefaults.standard.bool(forKey: Pref.menuBarIcon)
+        if !on, let item = statusItem { NSStatusBar.system.removeStatusItem(item); statusItem = nil }
+        guard on, statusItem == nil else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "character.book.closed", accessibilityDescription: "Ord")
+        item.button?.target = self
+        item.button?.action = #selector(statusClicked)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        statusItem = item
     }
 
     // Show the translator with some text, e.g. from a shortcut or the three-finger click.
@@ -49,9 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: "Quit Ord", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        statusItem.menu = menu
-        statusItem.button?.performClick(nil)
-        statusItem.menu = nil
+        statusItem?.menu = menu
+        statusItem?.button?.performClick(nil)
+        statusItem?.menu = nil
     }
 
     // Ord shows no menu bar of its own, but the menu's shortcuts (⌘C, ⌘V, ⌘A, ⌘Z, ⌘W, ⌘Q) still work in Settings.
@@ -92,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "screenshot": ScreenText.capture()           // ord://screenshot
         case "image": ImageTranslate.capture()            // ord://image
         case "selection": Selection.translate()           // ord://selection
+        case "settings": SettingsWindow.shared.show()     // ord://settings
         default:                                          // ord://translate?text=…
             lookup(c.queryItems?.first { $0.name == "text" }?.value ?? "", at: .center)
         }

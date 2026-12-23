@@ -79,21 +79,11 @@ enum ShortcutAction: String, CaseIterable {
     // Not set → the default; set to empty → turned off by the user.
     var shortcut: Shortcut? {
         get {
-            guard let data = UserDefaults.standard.data(forKey: key) else { return defaultValue }
+            guard let data = Pref.d.data(forKey: key) else { return defaultValue }
             return try? JSONDecoder().decode(Shortcut.self, from: data)
         }
         nonmutating set {
-            UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: key)
-        }
-    }
-
-    func perform() {
-        switch self {
-        case .selection: Selection.translate()
-        case .screenshot: ScreenText.capture()
-        case .image: ImageTranslate.capture()
-        case .voice: VoiceLookup.shared.toggle()
-        case .open: lookup("", at: .center)
+            Pref.d.set(newValue.flatMap { try? JSONEncoder().encode($0) } ?? Data(), forKey: key)
         }
     }
 }
@@ -101,14 +91,13 @@ enum ShortcutAction: String, CaseIterable {
 // A button that shows a shortcut; click it, then press the new keys. Esc cancels, ⌫ clears.
 struct ShortcutField: View {
     let action: ShortcutAction
-    @ObservedObject private var input = Input.shared
+    @ObservedObject private var app = AppStatus.shared
     @State private var current: Shortcut?
     @State private var recording = false
-    @State private var monitor: Any?
 
     var body: some View {
         HStack(spacing: 6) {
-            if input.taken.contains(action), !recording {
+            if app.taken.contains(action), !recording {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.orange)
                     .help("Another app already uses this shortcut. Choose a different one.")
@@ -126,32 +115,32 @@ struct ShortcutField: View {
                     .help("Remove shortcut")
             }
         }
+        .background { if recording { KeyCatcher(caught: caught) } }
         .onAppear { current = action.shortcut }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             if !recording { current = action.shortcut }
         }
-        .onDisappear { stop() }
+        .onDisappear { if recording { stop() } }
     }
 
     private func start() {
         recording = true
-        Input.shared.paused = true  // so pressing the current shortcut doesn't trigger it
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-            switch Int(e.keyCode) {
-            case kVK_Escape: stop()
-            case kVK_Delete where e.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty: save(nil); stop()
-            default:
-                if let s = Shortcut(event: e) { save(s); stop() } else { NSSound.beep() }
-            }
-            return nil
+        AppLink.post("pause", ["on": true])  // so pressing the current shortcut doesn't trigger it
+    }
+
+    private func caught(_ e: NSEvent) {
+        guard recording else { return }
+        switch Int(e.keyCode) {
+        case kVK_Escape: stop()
+        case kVK_Delete where e.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty: save(nil); stop()
+        default:
+            if let s = Shortcut(event: e) { save(s); stop() } else { NSSound.beep() }
         }
     }
 
     private func stop() {
         recording = false
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        Input.shared.paused = false
+        AppLink.post("pause", ["on": false])
     }
 
     private func save(_ s: Shortcut?) {
@@ -160,4 +149,27 @@ struct ShortcutField: View {
         action.shortcut = s
         current = s
     }
+}
+
+// Takes the keyboard while it is on screen. A view that has the focus also gets the keys inside System Settings,
+// where an event monitor may not see them.
+struct KeyCatcher: NSViewRepresentable {
+    let caught: (NSEvent) -> Void
+
+    final class Catcher: NSView {
+        var caught: (NSEvent) -> Void = { _ in }
+        override var acceptsFirstResponder: Bool { true }
+        override func viewDidMoveToWindow() {
+            DispatchQueue.main.async { [weak self] in guard let self else { return }; self.window?.makeFirstResponder(self) }
+        }
+        override func keyDown(with e: NSEvent) { caught(e) }
+        override func performKeyEquivalent(with e: NSEvent) -> Bool {
+            guard window?.firstResponder === self else { return false }
+            caught(e)
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> Catcher { let v = Catcher(); v.caught = caught; return v }
+    func updateNSView(_ v: Catcher, context: Context) { v.caught = caught }
 }

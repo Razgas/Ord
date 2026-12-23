@@ -1,14 +1,18 @@
 import Cocoa
 import SwiftUI
-import ServiceManagement
 import Carbon
 
 // All preferences live in UserDefaults; SettingsView edits the same keys with @AppStorage.
 enum Pref {
+    static let appID = "io.github.razgas.ord"
+    // The page in System Settings is another process, so there Ord's preferences are opened by name.
+    static let d: UserDefaults = Bundle.main.bundleIdentifier == appID ? .standard : UserDefaults(suiteName: appID) ?? .standard
+
     static let geminiKey = "geminiKey"
     static let geminiModel = "geminiModel"
     static let autoSpeak = "autoSpeak"
     static let threeFinger = "threeFinger"
+    static let menuBarIcon = "menuBarIcon"
     static let learning = "learning"  // language code, e.g. "da"
     static let native = "native"      // language code, e.g. "en"
     static let extra = "extra"        // one more language every lookup is also translated into, e.g. "fa"; "" = none
@@ -17,7 +21,7 @@ enum Pref {
 
     static func register() {
         UserDefaults.standard.register(defaults: [
-            geminiModel: defaultModel, autoSpeak: true, threeFinger: true, learning: "da", native: "en",
+            geminiModel: defaultModel, autoSpeak: true, threeFinger: true, menuBarIcon: true, learning: "da", native: "en",
         ])
         // Version 0.1 had one setting for all three shortcuts.
         if let old = d.string(forKey: "shortcuts") {
@@ -29,104 +33,124 @@ enum Pref {
             d.removeObject(forKey: "shortcuts")
         }
     }
-
-    static var d: UserDefaults { .standard }
 }
 
 struct SettingsView: View {
-    @AppStorage(Provider.pref) private var provider = Provider.gemini
-    @AppStorage(Pref.autoSpeak) private var autoSpeak = true
-    @AppStorage(Pref.threeFinger) private var threeFinger = true
-    @AppStorage(Pref.learning) private var learning = "da"
-    @AppStorage(Pref.native) private var native = "en"
-    @AppStorage(Pref.extra) private var extra = ""
-    @AppStorage(DeepL.keyPref) private var deeplKey = ""
-    @AppStorage(Service.deepl.prefKey) private var deeplOn = false
-    @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @AppStorage(Provider.pref, store: Pref.d) private var provider = Provider.gemini
+    @AppStorage(Pref.autoSpeak, store: Pref.d) private var autoSpeak = true
+    @AppStorage(Pref.threeFinger, store: Pref.d) private var threeFinger = true
+    @AppStorage(Pref.menuBarIcon, store: Pref.d) private var menuBarIcon = true
+    @AppStorage(Pref.learning, store: Pref.d) private var learning = "da"
+    @AppStorage(Pref.native, store: Pref.d) private var native = "en"
+    @AppStorage(Pref.extra, store: Pref.d) private var extra = ""
+    @AppStorage(DeepL.keyPref, store: Pref.d) private var deeplKey = ""
+    @AppStorage(Service.deepl.prefKey, store: Pref.d) private var deeplOn = false
+    @ObservedObject private var app = AppStatus.shared
+    @State var tab = 0
+    private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
+    // Shown inside System Settings, so it must work at that page's narrow width and in a process that is not the app.
     var body: some View {
-        TabView {
-            Form {
-                Section {
-                    languagePicker("I'm learning", $learning)
-                    languagePicker("My language", $native)
-                    Picker("Also translate into", selection: $extra) {
-                        Text("None").tag("")
-                        Divider()
-                        ForEach(Language.all) { Text($0.name).tag($0.code) }
-                    }
-                } header: {
-                    Text("Languages")
-                } footer: {
-                    Text("Ord translates both ways and works out by itself which language you typed. "
-                         + "With another language chosen, every lookup also shows a translation into it.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                .onChange(of: learning) { old, new in if new == native { native = old } }
-                .onChange(of: native) { old, new in if new == learning { learning = old } }
-
-                Section("General") {
-                    Toggle("Read words and short sentences aloud", isOn: $autoSpeak)
-                    Toggle("Open at login", isOn: $openAtLogin)
-                        .onChange(of: openAtLogin) { _, on in
-                            try? on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister()
-                        }
-                }
+        VStack(spacing: 0) {
+            Picker("", selection: $tab) { Text("General").tag(0); Text("Services").tag(1); Text("Shortcuts").tag(2) }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 300).padding(.top, 12)
+            if !app.running {
+                HStack { Text("Ord isn't running."); Button("Start Ord") { app.openApp() } }.padding(.top, 10)
             }
-            .formStyle(.grouped)
-            .tabItem { Label("General", systemImage: "gearshape") }
-
-            Form {
-                Section {
-                    Picker("Explanations by", selection: $provider) {
-                        ForEach(Provider.allCases) { Text($0.name).tag($0) }
-                    }
-                    AIKeyFields(provider: provider).id(provider)
-                } header: {
-                    Text("AI")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(provider.keyHint).foregroundStyle(.secondary)
-                        Link("Get an API key", destination: provider.keyPage)
-                    }
-                    .font(.footnote)
-                }
-
-                Section {
-                    ForEach(Service.allCases) { ServiceToggle(service: $0) }
-                    if deeplOn {
-                        SecureField("DeepL API key", text: $deeplKey)
-                    }
-                } header: {
-                    Text("Services")
-                } footer: {
-                    if deeplOn {
-                        Link("Get a free DeepL API key", destination: URL(string: "https://www.deepl.com/pro-api")!)
-                            .font(.footnote)
-                    }
-                }
+            switch tab {
+            case 0: general
+            case 1: services
+            default: shortcuts
             }
-            .formStyle(.grouped)
-            .tabItem { Label("Services", systemImage: "globe") }
-
-            Form {
-                Section {
-                    ForEach(ShortcutAction.allCases, id: \.self) { a in
-                        LabeledContent(a.title) { ShortcutField(action: a) }
-                    }
-                    Toggle("Three-finger click translates the word under the pointer", isOn: $threeFinger)
-                } header: {
-                    Text("Shortcuts")
-                } footer: {
-                    Text("Click a shortcut, then press the new keys. Esc cancels, ⌫ removes it.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .tabItem { Label("Shortcuts", systemImage: "keyboard") }
         }
-        // A fixed size that fits small screens; a tab with more in it scrolls.
-        .frame(width: 520, height: 460)
+        .scrollContentBackground(.hidden)
+        .onReceive(timer) { _ in app.refresh() }
+    }
+
+    private var general: some View {
+        Form {
+            Section {
+                languagePicker("I'm learning", $learning)
+                languagePicker("My language", $native)
+                Picker("Also translate into", selection: $extra) {
+                    Text("None").tag("")
+                    Divider()
+                    ForEach(Language.all) { Text($0.name).tag($0.code) }
+                }
+            } header: {
+                Text("Languages")
+            } footer: {
+                Text("Ord translates both ways and works out by itself which language you typed. "
+                     + "With another language chosen, every lookup also shows a translation into it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .onChange(of: learning) { old, new in if new == native { native = old } }
+            .onChange(of: native) { old, new in if new == learning { learning = old } }
+
+            Section("General") {
+                Toggle("Read words and short sentences aloud", isOn: $autoSpeak)
+                Toggle("Open at login", isOn: Binding(get: { app.login }, set: { AppLink.post("login", ["on": $0]) }))
+                    .disabled(!app.running)
+                Toggle(isOn: $menuBarIcon) {
+                    Text("Show icon in the menu bar")
+                    Text("These settings stay here in System Settings.")
+                }
+            }
+
+            Section { Button("Quit Ord") { AppLink.post("quit") }.disabled(!app.running) }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var services: some View {
+        Form {
+            Section {
+                Picker("Explanations by", selection: $provider) {
+                    ForEach(Provider.allCases) { Text($0.name).tag($0) }
+                }
+                AIKeyFields(provider: provider).id(provider)
+            } header: {
+                Text("AI")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(provider.keyHint).foregroundStyle(.secondary)
+                    Link("Get an API key", destination: provider.keyPage)
+                }
+                .font(.footnote)
+            }
+
+            Section {
+                ForEach(Service.allCases) { ServiceToggle(service: $0) }
+                if deeplOn {
+                    SecureField("DeepL API key", text: $deeplKey)
+                }
+            } header: {
+                Text("Services")
+            } footer: {
+                if deeplOn {
+                    Link("Get a free DeepL API key", destination: URL(string: "https://www.deepl.com/pro-api")!)
+                        .font(.footnote)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var shortcuts: some View {
+        Form {
+            Section {
+                ForEach(ShortcutAction.allCases, id: \.self) { a in
+                    LabeledContent(a.title) { ShortcutField(action: a) }
+                }
+                Toggle("Three-finger click translates the word under the pointer", isOn: $threeFinger)
+            } header: {
+                Text("Shortcuts")
+            } footer: {
+                Text("Click a shortcut, then press the new keys. Esc cancels, ⌫ removes it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
     }
 
     private func languagePicker(_ title: String, _ value: Binding<String>) -> some View {
@@ -142,7 +166,7 @@ struct ServiceToggle: View {
 
     init(service: Service) {
         self.service = service
-        _on = AppStorage(wrappedValue: service.defaultOn, service.prefKey)
+        _on = AppStorage(wrappedValue: service.defaultOn, service.prefKey, store: Pref.d)
     }
 
     var body: some View {
@@ -157,9 +181,12 @@ final class SettingsWindow {
     static let shared = SettingsWindow()
     private var window: NSWindow?
 
+    // The page in System Settings; a window of our own only when that page is not installed.
     func show() {
+        let pane = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/PreferencePanes/Ord.prefPane")
+        if FileManager.default.fileExists(atPath: pane.path) { NSWorkspace.shared.open(pane); return }
         if window == nil {
-            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
+            let w = NSWindow(contentViewController: NSHostingController(rootView: SettingsView().frame(width: 520, height: 500)))
             w.title = "Ord Settings"
             w.styleMask = [.titled, .closable]
             w.isReleasedWhenClosed = false
@@ -182,8 +209,8 @@ struct AIKeyFields: View {
 
     init(provider: Provider) {
         self.provider = provider
-        _key = AppStorage(wrappedValue: "", provider.keyPref)
-        _model = AppStorage(wrappedValue: provider.defaultModel, provider.modelPref)
+        _key = AppStorage(wrappedValue: "", provider.keyPref, store: Pref.d)
+        _model = AppStorage(wrappedValue: provider.defaultModel, provider.modelPref, store: Pref.d)
     }
 
     var body: some View {

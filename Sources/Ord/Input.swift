@@ -26,7 +26,7 @@ final class Input: ObservableObject {
         }
     }
 
-    private func apply() {
+    func apply() {
         let shortcuts = ShortcutAction.allCases.map { ($0, $0.shortcut) }
         let three = UserDefaults.standard.bool(forKey: Pref.threeFinger)
         let settings = "\(paused) \(three) " + shortcuts.map { "\($0.1?.keyCode ?? 0):\($0.1?.modifiers ?? 0)" }.joined(separator: ",")
@@ -44,6 +44,18 @@ final class Input: ObservableObject {
         if taken != failed { taken = failed }
         if ShortcutAction.voice.shortcut != nil { VoiceLookup.shared.requestPermissions() }
         if three { Touch.shared.enable() } else { Touch.shared.disable() }
+    }
+}
+
+extension ShortcutAction {
+    func perform() {
+        switch self {
+        case .selection: Selection.translate()
+        case .screenshot: ScreenText.capture()
+        case .image: ImageTranslate.capture()
+        case .voice: VoiceLookup.shared.toggle()
+        case .open: lookup("", at: .center)
+        }
     }
 }
 

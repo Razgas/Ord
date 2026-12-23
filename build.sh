@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Ord.app. Usage: ./build.sh [--install]
+# Builds Ord.app and its System Settings pane. Usage: ./build.sh [--install]
 #   SIGN_IDENTITY  codesign identity (default "-" = ad-hoc). With a stable identity (e.g. an
 #                  "Apple Development" certificate) macOS keeps permissions across rebuilds.
 set -euo pipefail
@@ -29,11 +29,32 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 codesign --force --options runtime --entitlements Resources/Ord.entitlements --sign "${SIGN_IDENTITY:--}" "$APP"
 echo "built $APP"
 
+PANE=build/Ord.prefPane
+rm -rf "$PANE"
+mkdir -p "$PANE/Contents/MacOS" "$PANE/Contents/Resources"
+# The page is the app's own settings view, built as a bundle that System Settings can load.
+PANE_SOURCES="Pane/SettingsPane.swift"
+for f in Settings Shortcuts Link AI Prompt Services Languages; do PANE_SOURCES="$PANE_SOURCES Sources/Ord/$f.swift"; done
+for arch in arm64 x86_64; do
+    swiftc -O -swift-version 5 -target $arch-apple-macosx14.0 -parse-as-library -module-name OrdPane -emit-library \
+        -Xlinker -bundle $PANE_SOURCES -o build/OrdPane-$arch &
+done
+wait
+lipo -create build/OrdPane-arm64 build/OrdPane-x86_64 -output "$PANE/Contents/MacOS/Ord"
+rm build/OrdPane-*
+cp Pane/Info.plist "$PANE/Contents/Info.plist"
+cp Resources/Ord.icns "$PANE/Contents/Resources/"
+codesign --force --sign "${SIGN_IDENTITY:--}" "$PANE"
+echo "built $PANE"
+
 if [ "${1:-}" = "--install" ]; then
     pkill -x Ord 2>/dev/null && sleep 0.5 || true
     mkdir -p ~/Applications
     rm -rf ~/Applications/Ord.app
     cp -R "$APP" ~/Applications/
+    mkdir -p ~/Library/PreferencePanes
+    rm -rf ~/Library/PreferencePanes/Ord.prefPane
+    cp -R "$PANE" ~/Library/PreferencePanes/
     open ~/Applications/Ord.app
     echo "installed ~/Applications/Ord.app"
 fi

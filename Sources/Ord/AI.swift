@@ -7,7 +7,7 @@ enum Provider: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     static let pref = "aiProvider"
-    static var current: Provider { Provider(rawValue: UserDefaults.standard.string(forKey: pref) ?? "") ?? .gemini }
+    static var current: Provider { Provider(rawValue: Pref.d.string(forKey: pref) ?? "") ?? .gemini }
 
     var name: String {
         switch self {
@@ -28,9 +28,9 @@ enum Provider: String, CaseIterable, Identifiable {
         }
     }
 
-    var key: String { UserDefaults.standard.string(forKey: keyPref)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+    var key: String { Pref.d.string(forKey: keyPref)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
     var model: String {
-        let m = UserDefaults.standard.string(forKey: modelPref)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let m = Pref.d.string(forKey: modelPref)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return m.isEmpty ? defaultModel : m
     }
 

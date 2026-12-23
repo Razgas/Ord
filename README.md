@@ -35,7 +35,7 @@ Press ⌥⇧S and drag over any part of the screen: the text is replaced by its 
 | Menu bar icon | Type something |
 | `ord://translate?text=…`, `ord://image` | From scripts, Shortcuts or other apps |
 
-Every shortcut can be changed in Settings: click it and press the new keys. Open Settings by right-clicking the menu bar icon.
+Every shortcut can be changed in Settings: click it and press the new keys. The settings are in **System Settings ▸ Ord**, at the bottom of the sidebar; right-clicking the menu bar icon and opening Ord again also lead there. The menu bar icon can be turned off under General.
 
 ## Install
 
@@ -44,7 +44,7 @@ Requires macOS 14 or later and the Xcode Command Line Tools (`xcode-select --ins
 ```sh
 git clone https://github.com/Razgas/Ord.git
 cd Ord
-./build.sh --install    # builds and copies Ord.app to ~/Applications
+./build.sh --install    # builds Ord.app, copies it to ~/Applications and adds it to System Settings
 ```
 
 On first launch Ord asks for:
@@ -76,6 +76,8 @@ SIGN_IDENTITY="Apple Development: you@example.com (TEAMID)" ./build.sh --install
 | `Panel.swift` | The Spotlight-style window, which never steals focus from the app you are in |
 | `Input.swift` | Shortcuts, selection and screenshot text (Vision) |
 | `Touch.swift` | Three-finger click; reads the finger count from the trackpad |
+| `Pane/SettingsPane.swift` | Ord's page in System Settings |
+| `Link.swift`, `LinkHost.swift` | Messages between that page and the app |
 | `Voice.swift` | ⌥A speech recognition, Danish and English at once |
 
 The three-finger click uses Apple's private MultitouchSupport framework, the same one used by apps like BetterTouchTool.
