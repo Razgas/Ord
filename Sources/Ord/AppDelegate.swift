@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         Input.shared.start()
+        ScreenText.prepare()
         link = LinkHost { [weak self] in self?.updateIcon(); Input.shared.apply() }
 
         if !UserDefaults.standard.bool(forKey: "launchedBefore") {

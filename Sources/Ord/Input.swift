@@ -224,19 +224,69 @@ enum ScreenText {
         ScreenSelect.shared.start { rect in
             Task {
                 guard let image = await ScreenShot.take(rect) else { NSSound.beep(); return }
-                DispatchQueue.global(qos: .userInitiated).async { recognize(image) }
+                await MainActor.run { recognize(image) }
             }
         }
     }
 
+    private static let hud = Hud()
+    private static var latest = 0  // only the newest screenshot opens a lookup
+    private static var reading: Int?
+
+    @MainActor
     private static func recognize(_ image: CGImage) {
-        let req = request()
-        try? VNImageRequestHandler(cgImage: image).perform([req])
-        let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-        let text = join(lines)
-        DispatchQueue.main.async {
-            if text.isEmpty { NSSound.beep() } else { lookup(text) }
+        latest += 1
+        let mine = latest
+        reading = mine
+        // Usually the text is read at once; the message appears only when it takes noticeably long.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if reading == mine { hud.show("Reading text…") } }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text = join(read(image).compactMap { $0.topCandidates(1).first?.string })
+            DispatchQueue.main.async {
+                guard mine == latest else { return }
+                reading = nil
+                hud.hide()
+                if text.isEmpty { NSSound.beep() } else { lookup(text) }
+            }
         }
+    }
+
+    // One at a time: a screenshot taken while the recognition is still being prepared waits for that
+    // instead of preparing it a second time.
+    private static let queue = DispatchQueue(label: "ord.text-recognition")
+
+    static func read(_ image: CGImage) -> [VNRecognizedTextObservation] {
+        queue.sync {
+            let req = request()
+            do { try VNImageRequestHandler(cgImage: image).perform([req]) } catch { ordLog("text recognition failed: \(error)") }
+            return req.results ?? []
+        }
+    }
+
+    // After a macOS update the system rebuilds its text recognition the first time an app uses it, which can
+    // take a minute. Reading a small picture when Ord starts gets that done before the first screenshot.
+    static func prepare() {
+        DispatchQueue.global(qos: .utility).async {
+            guard let image = sample() else { return }
+            let start = Date()
+            let lines = read(image).count
+            ordLog(String(format: "text recognition ready in %.1f s (%d lines)", Date().timeIntervalSince(start), lines))
+        }
+    }
+
+    private static func sample() -> CGImage? {
+        let size = CGSize(width: 480, height: 120)
+        guard let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(.white)
+        ctx.fill(CGRect(origin: .zero, size: size))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 30), .foregroundColor: NSColor.black]
+        ("Ord is a dictionary" as NSString).draw(at: NSPoint(x: 20, y: 66), withAttributes: style)
+        ("Ord er en ordbog" as NSString).draw(at: NSPoint(x: 20, y: 16), withAttributes: style)
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()
     }
 
     // Accurate text recognition, tuned to the two languages in Settings.

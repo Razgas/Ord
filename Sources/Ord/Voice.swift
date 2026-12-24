@@ -184,6 +184,14 @@ final class Hud {
         present()
     }
 
+    // A message with the thinking wave, for work that takes a moment.
+    func show(_ message: String) {
+        build()
+        wave.mode = .thinking
+        setText(message, placeholder: false, lang: "")
+        if !visible { present() }
+    }
+
     func update(_ text: String, lang: String) {
         guard !text.isEmpty else { return }
         setText(text, placeholder: false, lang: String(lang.prefix(2)).uppercased())

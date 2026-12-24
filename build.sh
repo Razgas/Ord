@@ -11,14 +11,22 @@ if [ -z "${SIGN_IDENTITY:-}" ]; then
     SIGN_IDENTITY=$(security find-identity -v -p codesigning | grep -m1 -o '"Apple Development: [^"]*"' | tr -d '"' || true)
 fi
 
-# One build per architecture, then one universal binary (works without Xcode, only the Command Line Tools).
-for arch in arm64 x86_64; do
-    swift build -c release --triple $arch-apple-macosx14.0 2>&1 | grep -E "error|warning: unre" || true
-    [ -f .build/$arch-apple-macosx/release/Ord ] || { echo "build failed ($arch)"; exit 1; }
-done
+# Prefer Xcode when it is installed: the Command Line Tools 27.3 lack SwiftUI's macro plug-in and can't build Ord.
+if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+
+# One build per architecture, then one universal binary. Each has its own folder, because newer Swift tools
+# put every architecture's result in the same place.
 mkdir -p build
 BIN=build/Ord-universal
-lipo -create .build/arm64-apple-macosx/release/Ord .build/x86_64-apple-macosx/release/Ord -output "$BIN"
+SLICES=()
+for arch in arm64 x86_64; do
+    BUILD=(swift build -c release --triple $arch-apple-macosx14.0 --scratch-path .build/$arch)
+    "${BUILD[@]}" > build/$arch.log 2>&1 || { grep -E "error" build/$arch.log || cat build/$arch.log; echo "build failed ($arch)"; exit 1; }
+    SLICES+=("$("${BUILD[@]}" --show-bin-path 2>/dev/null)/Ord")
+done
+lipo -create "${SLICES[@]}" -output "$BIN"
 
 APP=build/Ord.app
 rm -rf "$APP"
@@ -33,13 +41,15 @@ PANE=build/Ord.prefPane
 rm -rf "$PANE"
 mkdir -p "$PANE/Contents/MacOS" "$PANE/Contents/Resources"
 # The page is the app's own settings view, built as a bundle that System Settings can load.
+rm -f build/OrdPane-*
 PANE_SOURCES="Pane/SettingsPane.swift"
 for f in Settings Shortcuts Link AI Prompt Services Languages; do PANE_SOURCES="$PANE_SOURCES Sources/Ord/$f.swift"; done
 for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target $arch-apple-macosx14.0 -parse-as-library -module-name OrdPane -emit-library \
-        -Xlinker -bundle $PANE_SOURCES -o build/OrdPane-$arch &
+        -Xlinker -bundle $PANE_SOURCES -o build/OrdPane-$arch 2> build/pane-$arch.log &
 done
 wait
+[ -f build/OrdPane-arm64 ] && [ -f build/OrdPane-x86_64 ] || { grep -h "error" build/pane-*.log; echo "build failed (settings page)"; exit 1; }
 lipo -create build/OrdPane-arm64 build/OrdPane-x86_64 -output "$PANE/Contents/MacOS/Ord"
 rm build/OrdPane-*
 cp Pane/Info.plist "$PANE/Contents/Info.plist"

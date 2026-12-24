@@ -47,8 +47,10 @@ private struct TextBlock {
 enum ImageTranslator {
     struct Result { var image: CGImage; var source: Language; var target: Language }
 
-    static func translate(_ image: CGImage) async throws -> Result {
+    // `read`: called when the text has been read and the translating starts.
+    static func translate(_ image: CGImage, read: @MainActor @Sendable () -> Void) async throws -> Result {
         let blocks = paragraphs(lines(in: image))
+        await read()
         let todo = blocks.indices.filter { blocks[$0].text.contains(where: \.isLetter) }
         guard !todo.isEmpty else { throw ServiceError(message: "No text found here") }
 
@@ -80,10 +82,8 @@ enum ImageTranslator {
     }
 
     private static func lines(in image: CGImage) -> [TextLine] {
-        let req = ScreenText.request()
-        try? VNImageRequestHandler(cgImage: image).perform([req])
         let w = CGFloat(image.width), h = CGFloat(image.height)
-        return (req.results ?? []).compactMap { o in
+        return ScreenText.read(image).compactMap { o in
             guard let c = o.topCandidates(1).first, c.confidence >= 0.3 else { return nil }
             let t = c.string.trimmingCharacters(in: .whitespaces)
             guard !t.isEmpty else { return nil }
@@ -359,7 +359,7 @@ final class LensModel: ObservableObject {
     @Published var translated: NSImage?
     @Published var showOriginal = false
     @Published var working = true
-    @Published var status = "Translating…"
+    @Published var status = "Reading text…"
     @Published var copied = false
     var close: () -> Void = {}
 
@@ -430,7 +430,9 @@ final class LensWindow: NSPanel {
 
         Task {
             do {
-                let r = try await Task.detached(priority: .userInitiated) { try await ImageTranslator.translate(image) }.value
+                let r = try await Task.detached(priority: .userInitiated) {
+                    try await ImageTranslator.translate(image) { model.status = "Translating…" }
+                }.value
                 withAnimation(.easeOut(duration: 0.25)) {
                     model.translated = NSImage(cgImage: r.image, size: rect.size)
                     model.status = "\(r.source.name) → \(r.target.name)"
